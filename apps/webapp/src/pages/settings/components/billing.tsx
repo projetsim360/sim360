@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '@/lib/api-client';
@@ -10,16 +10,10 @@ import { useT, useTv } from '@/i18n/app/use-t';
 import { useAppLocale } from '@/providers/locale-provider';
 import { PUBLIC_PLANS, formatCad, planPrice, type BillingPeriod } from '@/features/landing/content/pricing';
 
-type PaidPlan = 'STARTER' | 'PRO';
-
-interface BillingStatus {
-  enabled: boolean;
-  offers: Array<{ plan: PaidPlan; period: BillingPeriod }>;
-  plan: string | null;
-  subscriptionStatus: string | null;
-  currentPeriodEnd: string | null;
-  canManage: boolean;
-}
+import { BillingFedapay } from './billing-fedapay';
+import { BillingHistory } from './billing-history';
+import { subscriptionState } from './billing-state';
+import type { BillingStatus, PaidPlan } from './billing-types';
 
 interface PlanUsage {
   plan: string;
@@ -29,9 +23,14 @@ const PILL = 'px-3 py-1.5 text-[12px] font-semibold rounded-md transition-colors
 
 /** Same set as ACTIVE_STATUSES in the API: a live subscription blocks a new checkout. */
 const LIVE_STATUSES = new Set(['active', 'trialing', 'past_due', 'incomplete']);
+/** After a mobile money payment, poll the status until FedaPay's confirmation lands (at most 60 s). */
+const CONFIRM_POLL_MS = 3000;
+const CONFIRM_TIMEOUT_MS = 60_000;
+const STATE_VARIANT = { active: 'success', expiring: 'warning', grace: 'destructive', expired: 'secondary', none: 'secondary' } as const;
 
 /**
- * Personal subscription (Stripe Checkout, CAD). Prices come from the public grid so the
+ * Personal subscription: mobile money (FedaPay, XOF, prepaid) where the API reports the caller
+ * as eligible, otherwise Stripe Checkout (CAD). Prices come from the public grid so the
  * landing page and this section always agree; the plan itself is only ever set by the
  * server after Stripe confirms the payment.
  */
@@ -41,19 +40,48 @@ export function Billing() {
   const { locale, intlLocale } = useAppLocale();
   const [period, setPeriod] = useState<BillingPeriod>('monthly');
 
-  const status = useQuery({ queryKey: ['billing', 'status'], queryFn: () => api.get<BillingStatus>('/billing/status') });
+  // Set when coming back from FedaPay (?checkout=fedapay): poll until the payment is no longer pending.
+  const [awaitingSince, setAwaitingSince] = useState<number | null>(null);
+  const status = useQuery({
+    queryKey: ['billing', 'status'],
+    queryFn: () => api.get<BillingStatus>('/billing/status'),
+    refetchInterval: awaitingSince ? CONFIRM_POLL_MS : false,
+  });
   const usage = useQuery({ queryKey: ['plans', 'usage'], queryFn: () => api.get<PlanUsage>('/plans/usage') });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const result = params.get('checkout');
     if (!result) return;
-    if (result === 'success') toast.success(t('billing.checkoutSuccess'));
+    if (result === 'fedapay') {
+      setAwaitingSince(Date.now());
+      toast(t('billing.fedapay.pending'));
+    } else if (result === 'success') toast.success(t('billing.checkoutSuccess'));
     else toast(t('billing.checkoutCancel'));
     params.delete('checkout');
     const query = params.toString();
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
   }, [t]);
+
+  const lastPayment = status.data?.payments?.[0];
+  const announced = useRef(false);
+  useEffect(() => {
+    if (!awaitingSince || announced.current) return;
+    if (lastPayment && lastPayment.status !== 'pending') {
+      announced.current = true;
+      setAwaitingSince(null);
+      if (lastPayment.status === 'approved') toast.success(t('billing.fedapay.confirmed'));
+      else toast.error(t('billing.fedapay.failed'));
+      return;
+    }
+    const left = CONFIRM_TIMEOUT_MS - (Date.now() - awaitingSince);
+    const timer = window.setTimeout(() => {
+      announced.current = true;
+      setAwaitingSince(null);
+      toast(t('billing.fedapay.slow'));
+    }, Math.max(left, 0));
+    return () => window.clearTimeout(timer);
+  }, [awaitingSince, lastPayment, t]);
 
   /** Server messages are French-only: map the known cases to the catalogue. */
   const onError = (e: { status?: number }) =>
@@ -76,7 +104,11 @@ export function Billing() {
   const data = status.data;
   const currentPlan = usage.data?.plan ?? data?.plan ?? 'FREE';
   const hasSubscription = !!data?.subscriptionStatus && LIVE_STATUSES.has(data.subscriptionStatus);
-  const offers = data?.enabled && !hasSubscription ? data.offers.filter((o) => o.period === period) : [];
+  const mobileMoney = !!data?.fedapay?.eligible && data.provider !== 'stripe';
+  const offers = data?.enabled && !hasSubscription && !mobileMoney ? data.offers.filter((o) => o.period === period) : [];
+  const state = data?.provider === 'fedapay' ? subscriptionState({ status: data.subscriptionStatus, end: data.currentPeriodEnd }, new Date()) : null;
+  const longDate = (iso: string) => new Date(iso).toLocaleDateString(intlLocale, { day: 'numeric', month: 'long', year: 'numeric' });
+  const graceEnd = data?.currentPeriodEnd ? new Date(new Date(data.currentPeriodEnd).getTime() + 3 * 86_400_000).toISOString() : null;
   const periods = Array.from(new Set(data?.offers.map((o) => o.period) ?? [])) as BillingPeriod[];
 
   return (
@@ -96,21 +128,39 @@ export function Billing() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-[13px] text-muted-foreground">{t('billing.current')}</span>
           <Badge variant="primary" appearance="light">{tv('billing.plan', currentPlan)}</Badge>
-          {hasSubscription && data?.subscriptionStatus && (
+          {state && state !== 'none' && (
+            <Badge variant={STATE_VARIANT[state]} appearance="light">
+              {t(`billing.state.${state}`)}
+            </Badge>
+          )}
+          {state && state !== 'none' && data?.currentPeriodEnd && (
+            <span className="text-[12px] text-muted-foreground">
+              {state === 'grace' && graceEnd
+                ? t('billing.graceUntil', { date: longDate(graceEnd) })
+                : state === 'expired'
+                  ? t('billing.expiredOn', { date: longDate(data.currentPeriodEnd) })
+                  : t('billing.activeUntil', { date: longDate(data.currentPeriodEnd) })}
+              {' · '}
+              {t('billing.mobileMoney')}
+            </span>
+          )}
+          {!state && hasSubscription && data?.subscriptionStatus && (
             <Badge variant={data.subscriptionStatus === 'past_due' ? 'destructive' : 'success'} appearance="light">
               {tv('billing.status', data.subscriptionStatus)}
             </Badge>
           )}
-          {hasSubscription && data?.currentPeriodEnd && (
+          {!state && hasSubscription && data?.currentPeriodEnd && (
             <span className="text-[12px] text-muted-foreground">
               {t('billing.renews', { date: new Date(data.currentPeriodEnd).toLocaleDateString(intlLocale, { day: 'numeric', month: 'long', year: 'numeric' }) })}
             </span>
           )}
         </div>
 
-        {status.isSuccess && !data?.enabled && <p className="text-[13px] text-muted-foreground m-0">{t('billing.disabled')}</p>}
+        {status.isSuccess && !data?.enabled && !mobileMoney && <p className="text-[13px] text-muted-foreground m-0">{t('billing.disabled')}</p>}
 
-        {data?.enabled && !hasSubscription && periods.length > 1 && (
+        {data && mobileMoney && <BillingFedapay data={data} />}
+
+        {data?.enabled && !hasSubscription && !mobileMoney && periods.length > 1 && (
           <div className="inline-flex w-fit gap-1 rounded-lg bg-muted p-1" role="group" aria-label={t('billing.period')}>
             {periods.map((p) => (
               <button
@@ -159,6 +209,8 @@ export function Billing() {
             })}
           </div>
         )}
+
+        {data && (data.provider === 'fedapay' || (data.payments?.length ?? 0) > 0) && <BillingHistory payments={data.payments ?? []} />}
 
         {data?.canManage && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--neutral-100)] pt-4 dark:border-white/[0.06]">
