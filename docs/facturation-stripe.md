@@ -4,6 +4,8 @@ La facturation vend les plans individuels **Apprenant** (`STARTER`) et **Profess
 
 Tant que `STRIPE_SECRET_KEY` est vide, la facturation est éteinte. L'API démarre normalement et la section « Abonnement » des paramètres n'affiche aucun bouton d'achat.
 
+Un utilisateur ne peut avoir qu'un seul abonnement payant actif à la fois : Stripe refuse le paiement si un abonnement Mobile Money (FedaPay) est en cours, et inversement. Voir [facturation-fedapay.md](facturation-fedapay.md).
+
 ## Pourquoi l'abonnement est rattaché à l'utilisateur
 
 Toutes les inscriptions rejoignent le même tenant. Un abonnement posé sur le tenant ferait passer tous les inscrits au plan payé. L'abonnement individuel est donc stocké sur l'utilisateur (`users.plan`, `stripeCustomerId`, `stripeSubscriptionId`, `subscriptionStatus`, `currentPeriodEnd`).
