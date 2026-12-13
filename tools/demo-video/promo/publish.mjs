@@ -13,7 +13,7 @@ const OUT = join(ROOT, 'apps/webapp/public/media/landing');
 mkdirSync(OUT, { recursive: true });
 
 // Narration clips start at these times in index.html (audio data-start).
-const STARTS = [0.4, 5.4, 13.4, 23.6, 31.1, 39.1, 46.6, 55.1];
+const STARTS = [0.4, 5.2, 13.2, 24.0, 31.1, 39.1, 46.6, 55.1];
 const narration = JSON.parse(readFileSync(join(here, 'narration.json'), 'utf8'));
 const durations = JSON.parse(readFileSync(join(here, 'assets/audio/durations.json'), 'utf8'));
 const ts = (s) => new Date(s * 1000).toISOString().slice(11, 23);
