@@ -7,7 +7,7 @@ import { Auditable, CurrentUser, JwtAuthGuard, Public } from '@sim360/core';
 import { BillingService } from './billing.service';
 import { clientIp } from './client-ip';
 import { FedapayService } from './fedapay.service';
-import { CreateCheckoutDto } from './dto';
+import { CreateCheckoutDto, CreateFedapayCheckoutDto } from './dto';
 
 @ApiTags('Billing')
 @ApiBearerAuth()
@@ -58,5 +58,23 @@ export class BillingController {
   @ApiExcludeEndpoint()
   webhook(@Req() req: RawBodyRequest<Request>, @Headers('stripe-signature') signature?: string) {
     return this.billing.handleWebhook(req.rawBody, signature);
+  }
+
+  @Post('fedapay/checkout')
+  @UseGuards(JwtAuthGuard)
+  @Auditable('BILLING_FEDAPAY_CHECKOUT', 'User')
+  @ApiOperation({ summary: 'Start a mobile money payment (FedaPay, XOF) for a prepaid personal plan' })
+  fedapayCheckout(@CurrentUser() user: { id: string }, @Body() dto: CreateFedapayCheckoutDto, @Req() req: Request) {
+    return this.fedapay.checkout(user.id, clientIp(req), dto.plan, dto.period);
+  }
+
+  /** FedaPay calls this endpoint; the signature is checked against the raw body. */
+  @Post('fedapay/webhook')
+  @Public()
+  @SkipThrottle()
+  @HttpCode(200)
+  @ApiExcludeEndpoint()
+  fedapayWebhook(@Req() req: RawBodyRequest<Request>, @Headers('x-fedapay-signature') signature?: string) {
+    return this.fedapay.handleWebhook(req.rawBody, signature);
   }
 }
