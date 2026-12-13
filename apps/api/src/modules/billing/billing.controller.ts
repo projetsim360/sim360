@@ -29,9 +29,14 @@ export class BillingController {
 
   @Get('status')
   @UseGuards(JwtAuthGuard)
-  @ApiOperation({ summary: 'Whether billing is on, the offers, and the current user subscription' })
-  status(@CurrentUser() user: { id: string }) {
-    return this.billing.status(user.id);
+  @ApiOperation({ summary: 'Billing state of the current user: subscription, payment history and mobile money offers' })
+  async status(@CurrentUser() user: { id: string }, @Req() req: Request) {
+    const [base, payments, fedapay] = await Promise.all([
+      this.billing.status(user.id),
+      this.fedapay.history(user.id),
+      this.fedapay.region(clientIp(req)),
+    ]);
+    return { ...base, payments, fedapay };
   }
 
   @Post('checkout')

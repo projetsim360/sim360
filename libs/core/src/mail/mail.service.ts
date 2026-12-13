@@ -7,6 +7,7 @@ import { passwordResetTemplate } from './templates/password-reset.template';
 import { welcomeTemplate } from './templates/welcome.template';
 import { emailChangeTemplate } from './templates/email-change.template';
 import { contactMessageTemplate, type ContactMessageTemplateInput } from './templates/contact-message.template';
+import { subscriptionReminderTemplate, type SubscriptionReminderInput } from './templates/subscription-reminder.template';
 
 type MailProvider = 'smtp' | 'resend' | 'disabled';
 
@@ -73,6 +74,17 @@ export class MailService {
     if (this.provider === 'smtp' && this.transporter) {
       await this.transporter.sendMail({ from: this.from, to, subject, html });
       return;
+    }
+  }
+
+  /** Renewal reminder of a prepaid subscription (J-7, J-1, J0, J+3), in the user's language. */
+  async sendSubscriptionReminder(input: SubscriptionReminderInput & { to: string }): Promise<void> {
+    const { subject, html } = subscriptionReminderTemplate(input);
+    try {
+      await this.send(input.to, subject, html);
+      this.logger.log(`Subscription reminder ${input.stage} sent to ${input.to}`);
+    } catch (error) {
+      this.logger.error(`Failed to send subscription reminder to ${input.to}`, error);
     }
   }
 

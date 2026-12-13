@@ -147,6 +147,7 @@ test('service is inert without keys', async () => {
   const { svc } = service([{ id: 'u1', email: 'a@b.ca' }], {});
   assert.equal(svc.enabled, false);
   assert.equal((await svc.status('u1')).enabled, false);
+  assert.equal((await svc.status('u1')).provider, null);
   await assert.rejects(svc.createCheckout('u1', 'PRO', 'monthly'), ServiceUnavailableException);
   await assert.rejects(svc.handleWebhook(Buffer.from('{}'), 'sig'), ServiceUnavailableException);
 });

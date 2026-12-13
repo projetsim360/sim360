@@ -10,7 +10,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaService } from '@sim360/core';
+import { AggregateType, EventPublisherService, EventType, PrismaService } from '@sim360/core';
 import type { BillingPeriod, PaidPlan } from './billing-config';
 import { ACTIVE_STATUSES } from './billing.service';
 import { createFedapayClient, FEDAPAY_CLIENT, verifyFedapaySignature, type FedapayClient } from './fedapay.client';
@@ -23,6 +23,17 @@ const PLAN_LABEL: Record<PaidPlan, string> = { STARTER: 'Apprenant', PRO: 'Profe
 const PERIOD_LABEL: Record<BillingPeriod, string> = { monthly: '1 mois', annual: '12 mois' };
 
 type WebhookResult = { received: true; duplicate?: boolean; ignored?: string };
+
+export interface PaymentHistoryItem {
+  id: string;
+  createdAt: Date;
+  plan: string;
+  period: string;
+  amount: number;
+  currency: string;
+  status: string;
+  periodEnd: Date | null;
+}
 
 interface FedapayEvent {
   name?: string;
@@ -48,6 +59,7 @@ export class FedapayService {
     private readonly geo: GeoService,
     private readonly prisma: PrismaService,
     @Optional() @Inject(FEDAPAY_CLIENT) injectedClient?: FedapayClient,
+    @Optional() private readonly publisher?: EventPublisherService,
   ) {
     this.config = readFedapayConfig(
       (key) => configService.get<string>(key),
@@ -59,6 +71,16 @@ export class FedapayService {
   async region(ip: string | null): Promise<RegionResponse> {
     if (!this.config) return regionFor(null, null);
     return regionFor(this.config, await this.geo.lookup(ip));
+  }
+
+  /** Last 12 payments of the user, newest first. */
+  async history(userId: string): Promise<PaymentHistoryItem[]> {
+    return this.prisma.payment.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 12,
+      select: { id: true, createdAt: true, plan: true, period: true, amount: true, currency: true, status: true, periodEnd: true },
+    });
   }
 
   async checkout(userId: string, ip: string | null, plan: PaidPlan, period: BillingPeriod): Promise<{ url: string }> {
@@ -165,10 +187,10 @@ export class FedapayService {
     const applied = await this.prisma.$transaction(async (db) => {
       // Conditional update: only one delivery can move the payment out of pending.
       const claimed = await db.payment.updateMany({ where: { id: payment.id, status: 'pending' }, data: { status: 'approved' } });
-      if (claimed.count === 0) return false;
+      if (claimed.count === 0) return null;
       const user = await db.user.findUnique({
         where: { id: payment.userId },
-        select: { plan: true, subscriptionStatus: true, currentPeriodEnd: true, billingProvider: true },
+        select: { plan: true, subscriptionStatus: true, currentPeriodEnd: true, billingProvider: true, tenantId: true },
       });
       const { start, end } = nextPeriod({
         now: new Date(),
@@ -183,9 +205,23 @@ export class FedapayService {
         where: { id: payment.userId },
         data: { plan, subscriptionStatus: 'active', currentPeriodEnd: end, billingProvider: 'fedapay' },
       });
-      return true;
+      return { end, tenantId: user?.tenantId };
     });
-    return applied ? { received: true } : { received: true, duplicate: true };
+    if (!applied) return { received: true, duplicate: true };
+    await this.publisher
+      ?.publish(
+        EventType.BILLING_PAYMENT_APPROVED,
+        AggregateType.USER,
+        payment.userId,
+        {
+          plan,
+          planLabel: PLAN_LABEL[plan],
+          date: applied.end.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+        },
+        { actorId: 'system', actorType: 'system', tenantId: applied.tenantId, receiverIds: [payment.userId], channels: ['socket'] },
+      )
+      .catch((error) => this.logger.warn(`payment notification failed: ${String(error)}`));
+    return { received: true };
   }
 
   private ready(): { config: FedapayConfig; client: FedapayClient } {

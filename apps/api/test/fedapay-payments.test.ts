@@ -100,8 +100,10 @@ function setup(opts: { users?: FakeUser[]; geo?: GeoInfo | null; tx?: { status: 
   const users = opts.users ?? [user()];
   const prisma = fakePrisma(users);
   const { client, created } = fakeClient(opts.tx ?? { status: 'approved', amount: 29000 });
-  const svc = new FedapayService(configService as never, geoFor(opts.geo === undefined ? BENIN : opts.geo) as never, prisma as never, client);
-  return { svc, prisma, users, created };
+  const events: Array<{ type: string; receiverIds?: string[]; data: Record<string, unknown> }> = [];
+  const publisher = { publish: async (type: string, _a: string, _id: string, data: Record<string, unknown>, ctx: { receiverIds?: string[] }) => (events.push({ type, data, receiverIds: ctx.receiverIds }), 'evt') };
+  const svc = new FedapayService(configService as never, geoFor(opts.geo === undefined ? BENIN : opts.geo) as never, prisma as never, client, publisher as never);
+  return { svc, prisma, users, created, events };
 }
 
 function signed(body: unknown, secret = 'wh_sandbox_secret', t = Math.floor(Date.now() / 1000)) {
@@ -176,6 +178,28 @@ test('approved webhook grants the plan for one month', async () => {
   assert.ok(Math.abs(end.getTime() - expected.getTime()) < 5000);
   assert.equal(prisma.payments[0].status, 'approved');
   assert.deepEqual(prisma.payments[0].periodEnd, end);
+});
+
+test('approved payment notifies the user', async () => {
+  const { svc, events } = setup();
+  await svc.checkout('u1', '41.1.2.3', 'PRO', 'monthly');
+  const { raw, header } = signed(event('transaction.approved'));
+  await svc.handleWebhook(raw, header);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'billing.payment_approved');
+  assert.deepEqual(events[0].receiverIds, ['u1']);
+  assert.equal(events[0].data.planLabel, 'Professionnel');
+});
+
+test('history lists the user payments, newest first', async () => {
+  const { svc, prisma } = setup();
+  await svc.checkout('u1', '41.1.2.3', 'PRO', 'monthly');
+  (prisma as unknown as { payment: { findMany: unknown } }).payment.findMany = async () => prisma.payments.slice().reverse();
+  const h = await svc.history('u1');
+  assert.equal(h.length, 1);
+  assert.equal(h[0].amount, 29000);
+  assert.equal(h[0].currency, 'XOF');
+  assert.equal(h[0].status, 'pending');
 });
 
 test('approved webhook applied once', async () => {

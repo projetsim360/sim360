@@ -36,6 +36,8 @@ export interface BillingStatus {
   subscriptionStatus: string | null;
   currentPeriodEnd: Date | null;
   canManage: boolean;
+  /** Who sold the current subscription: 'stripe', 'fedapay' or null. */
+  provider: string | null;
 }
 
 type WebhookResult = { received: true; duplicate?: boolean; ignored?: string };
@@ -80,7 +82,7 @@ export class BillingService {
   async status(userId: string): Promise<BillingStatus> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { plan: true, subscriptionStatus: true, currentPeriodEnd: true, stripeCustomerId: true },
+      select: { plan: true, subscriptionStatus: true, currentPeriodEnd: true, stripeCustomerId: true, billingProvider: true },
     });
     if (!user) throw new NotFoundException('Utilisateur introuvable');
     return {
@@ -90,6 +92,7 @@ export class BillingService {
       subscriptionStatus: user.subscriptionStatus,
       currentPeriodEnd: user.currentPeriodEnd,
       canManage: this.enabled && !!user.stripeCustomerId,
+      provider: user.billingProvider ?? null,
     };
   }
 
