@@ -4,6 +4,8 @@ import { Linkedin, MapPin } from 'lucide-react';
 import { Logo } from '@/components/logo';
 import { publicPath } from '@/i18n/public-locale';
 import { usePublicLocale } from '../hooks/use-public-locale';
+import { useBillingRegion } from '../providers/billing-region';
+import { withoutPricingLink } from '../content/pricing';
 import { FOOTER_COMPANY_LINKS, FOOTER_LEGAL_LINKS, FOOTER_PRODUCT_LINKS, SOCIAL_LINKS, type FooterLink } from '../content/footer-links';
 
 function FooterAnchor({ link, className }: { link: FooterLink; className: string }) {
@@ -44,6 +46,7 @@ function LinkColumn({ titleId, links }: { titleId: 'footer.product' | 'footer.co
 
 export function Footer() {
   const { formatMessage } = useIntl();
+  const { eligible } = useBillingRegion();
 
   return (
     <footer className="bg-[var(--brand-900)] px-6 py-20 text-white lg:px-8">
@@ -71,7 +74,7 @@ export function Footer() {
             )}
           </div>
 
-          <LinkColumn titleId="footer.product" links={FOOTER_PRODUCT_LINKS} />
+          <LinkColumn titleId="footer.product" links={withoutPricingLink(FOOTER_PRODUCT_LINKS, eligible)} />
           <LinkColumn titleId="footer.company" links={FOOTER_COMPANY_LINKS} />
         </div>
 

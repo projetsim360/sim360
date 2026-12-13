@@ -13,6 +13,8 @@ import { findScrollParent } from '@/lib/scroll-parent';
 import { usePublicLocale, usePublicPath, useAppLink } from '../hooks/use-public-locale';
 import { publicPath } from '@/i18n/public-locale';
 import { LanguageSwitcher } from './language-switcher';
+import { useBillingRegion } from '../providers/billing-region';
+import { withoutPricingLink } from '../content/pricing';
 
 const NAV_LINKS = [
   { id: 'nav.features', href: '#fonctionnalites' },
@@ -91,6 +93,8 @@ function AuthActions({ stacked = false, onNavigate }: { stacked?: boolean; onNav
 export function StickyNav() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { eligible } = useBillingRegion();
+  const navLinks = withoutPricingLink(NAV_LINKS, eligible);
   const { formatMessage } = useIntl();
   const to = usePublicPath();
   const headerRef = useRef<HTMLElement>(null);
@@ -120,7 +124,7 @@ export function StickyNav() {
         </Link>
 
         <nav className="hidden items-center gap-8 md:flex">
-          {NAV_LINKS.map((link) => (
+          {navLinks.map((link) => (
             <NavLink key={link.id} link={link} />
           ))}
         </nav>
@@ -143,7 +147,7 @@ export function StickyNav() {
 
       {mobileOpen && (
         <div className="flex flex-col gap-5 border-t border-border bg-card px-6 py-6 md:hidden">
-          {NAV_LINKS.map((link) => (
+          {navLinks.map((link) => (
             <NavLink key={link.id} link={link} onNavigate={closeMobile} />
           ))}
           <LanguageSwitcher className="-ml-2.5 self-start" onNavigate={closeMobile} />
