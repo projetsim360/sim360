@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { demoVideoUrls } from '../content/demo-video';
 import { usePublicLocale } from '../hooks/use-public-locale';
 
 /**
@@ -12,7 +13,7 @@ export function DemoDialog({ children }: { children: ReactNode }) {
   const { formatMessage } = useIntl();
   const locale = usePublicLocale();
   const [open, setOpen] = useState(false);
-  const base = `/media/landing/demo-${locale}`;
+  const urls = demoVideoUrls(locale);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -25,13 +26,13 @@ export function DemoDialog({ children }: { children: ReactNode }) {
             controls
             autoPlay
             playsInline
-            poster="/media/landing/demo-poster.webp"
+            poster={urls.poster}
             aria-label={formatMessage({ id: 'demo.videoLabel' })}
           >
-            <source src={`${base}.webm`} type="video/webm" />
-            <source src={`${base}.mp4`} type="video/mp4" />
-            <track kind="subtitles" srcLang="fr" src="/media/landing/demo-fr.vtt" label="Français" default={locale === 'fr'} />
-            <track kind="subtitles" srcLang="en" src="/media/landing/demo-en.vtt" label="English" default={locale === 'en'} />
+            <source src={urls.webm} type="video/webm" />
+            <source src={urls.mp4} type="video/mp4" />
+            <track kind="subtitles" srcLang="fr" src={urls.vtt.fr} label="Français" default={locale === 'fr'} />
+            <track kind="subtitles" srcLang="en" src={urls.vtt.en} label="English" default={locale === 'en'} />
           </video>
         )}
       </DialogContent>

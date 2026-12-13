@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useIntl } from 'react-intl';
 import { Clapperboard } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { demoVideoUrls } from '../content/demo-video';
 import { usePublicLocale, useAppLink } from '../hooks/use-public-locale';
 
 /**
@@ -15,17 +16,17 @@ export function DemoVideo() {
   const { formatMessage } = useIntl();
   const locale = usePublicLocale();
   const [available, setAvailable] = useState<boolean | null>(null);
-  const base = `/media/landing/demo-${locale}`;
+  const urls = demoVideoUrls(locale);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${base}.mp4`, { method: 'HEAD' })
+    fetch(urls.mp4, { method: 'HEAD' })
       .then((r) => !cancelled && setAvailable(r.ok && (r.headers.get('content-type') ?? '').startsWith('video/')))
       .catch(() => !cancelled && setAvailable(false));
     return () => {
       cancelled = true;
     };
-  }, [base]);
+  }, [urls.mp4]);
 
   if (available === false) {
     return (
@@ -46,14 +47,14 @@ export function DemoVideo() {
       controls
       preload="none"
       playsInline
-      poster="/media/landing/demo-poster.webp"
+      poster={urls.poster}
       aria-label={formatMessage({ id: 'demo.videoLabel' })}
       aria-busy={available === null}
     >
-      <source src={`${base}.webm`} type="video/webm" />
-      <source src={`${base}.mp4`} type="video/mp4" />
-      <track kind="subtitles" srcLang="fr" src="/media/landing/demo-fr.vtt" label="Français" default={locale === 'fr'} />
-      <track kind="subtitles" srcLang="en" src="/media/landing/demo-en.vtt" label="English" default={locale === 'en'} />
+      <source src={urls.webm} type="video/webm" />
+      <source src={urls.mp4} type="video/mp4" />
+      <track kind="subtitles" srcLang="fr" src={urls.vtt.fr} label="Français" default={locale === 'fr'} />
+      <track kind="subtitles" srcLang="en" src={urls.vtt.en} label="English" default={locale === 'en'} />
     </video>
   );
 }
