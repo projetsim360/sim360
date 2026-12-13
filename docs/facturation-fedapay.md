@@ -15,14 +15,14 @@ La grille de prix du site public et le lien « Tarifs » n'apparaissent qu'aux v
 
 Ailleurs (Québec compris), aucun prix n'est affiché. Le HTML pré-généré ne contient jamais de prix : la grille apparaît après la réponse de `GET /api/v1/billing/region`.
 
-Le paiement est refusé côté serveur (403) si le visiteur n'est pas éligible au moment du paiement, quel que soit l'affichage.
+Le premier paiement est refusé côté serveur (403) si le visiteur n'est pas éligible à ce moment, quel que soit l'affichage. Un abonné existant (actif, en délai de grâce ou expiré) peut en revanche renouveler depuis n'importe où : un voyage, un VPN ou une panne d'ipinfo ne lui retirent jamais le bouton « Renouveler ».
 
 ## ipinfo
 
 - Créer un compte sur ipinfo.io et copier le jeton dans `IPINFO_TOKEN`.
 - **La détection VPN exige un plan ipinfo avec « Privacy Detection ».** Sans ces données, l'API journalise une fois `ipinfo returned no privacy data` et considère la connexion comme non anonyme : un visiteur passant par un VPN situé dans un pays éligible verrait alors les prix.
 - Les réponses sont mises en cache 24 h par adresse IP dans Redis. Une erreur ipinfo rend le visiteur non éligible (pas de prix) et n'est pas mise en cache.
-- L'adresse du visiteur vient de `X-Forwarded-For` / `X-Real-IP` posés par le nginx du webapp.
+- L'adresse du visiteur est l'entrée publique la plus à droite de `X-Forwarded-For` (celle ajoutée par nos proxys) : les entrées de gauche viennent du client et peuvent être falsifiées. Les limites de débit de l'API (`ThrottlerGuard`) comptent aussi par visiteur avec cette adresse, et non par conteneur nginx.
 
 ## Mise en place dans FedaPay
 

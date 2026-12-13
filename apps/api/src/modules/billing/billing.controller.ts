@@ -34,7 +34,7 @@ export class BillingController {
     const [base, payments, fedapay] = await Promise.all([
       this.billing.status(user.id),
       this.fedapay.history(user.id),
-      this.fedapay.region(clientIp(req)),
+      this.fedapay.regionForUser(user.id, clientIp(req)),
     ]);
     return { ...base, payments, fedapay };
   }

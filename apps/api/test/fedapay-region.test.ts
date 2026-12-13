@@ -43,7 +43,14 @@ function geo(body: unknown, opts: { fail?: boolean } = {}) {
   return { service, cache, calls: () => calls };
 }
 
-test('clientIp prefers the first forwarded address', () => {
+test('clientIp ignores forwarded addresses the client wrote itself', () => {
+  // nginx appends the real peer to whatever the client sent: only the right end is trustworthy.
+  assert.equal(clientIp({ headers: { 'x-forwarded-for': '41.1.2.3, 24.48.0.1' } }), '24.48.0.1');
+  // An edge proxy in front of nginx adds a private hop on the right: skip it.
+  assert.equal(clientIp({ headers: { 'x-forwarded-for': '41.1.2.3, 24.48.0.1, 10.0.0.5' } }), '24.48.0.1');
+});
+
+test('clientIp reads the visitor address', () => {
   assert.equal(clientIp({ headers: { 'x-forwarded-for': '41.1.2.3, 10.0.0.1' } }), '41.1.2.3');
   assert.equal(clientIp({ headers: { 'x-real-ip': '::ffff:41.1.2.3' } }), '41.1.2.3');
   assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '::ffff:41.1.2.3' } }), '41.1.2.3');

@@ -130,6 +130,27 @@ test('checkout refused outside eligible region', async () => {
   await assert.rejects(svc.checkout('u1', '1.2.3.4', 'PRO', 'monthly'), ForbiddenException);
 });
 
+test('an existing subscriber renews and sees offers from anywhere (travel, VPN, ipinfo down)', async () => {
+  const end = new Date(Date.now() + 2 * 86400000);
+  for (const geo of [{ country: 'CA', anonymous: false }, { country: 'BJ', anonymous: true }, null]) {
+    for (const status of ['active', 'past_due', 'expired']) {
+      const { svc, created } = setup({ geo, users: [user({ billingProvider: 'fedapay', subscriptionStatus: status, plan: status === 'expired' ? null : 'PRO', currentPeriodEnd: end })] });
+      assert.equal((await svc.checkout('u1', '1.2.3.4', 'PRO', 'monthly')).url, 'https://process.fedapay.com/tok_555');
+      assert.equal(created.length, 1);
+      const region = await svc.regionForUser('u1', '1.2.3.4');
+      assert.equal(region.eligible, true);
+      assert.equal(region.offers.length > 0, true);
+    }
+  }
+});
+
+test('a newcomer outside the region still sees no offers', async () => {
+  const { svc } = setup({ geo: { country: 'CA', anonymous: false } });
+  const region = await svc.regionForUser('u1', '1.2.3.4');
+  assert.equal(region.eligible, false);
+  assert.deepEqual(region.offers, []);
+});
+
 test('checkout refused when stripe is live', async () => {
   const { svc } = setup({ users: [user({ billingProvider: 'stripe', subscriptionStatus: 'active', plan: 'PRO' })] });
   await assert.rejects(svc.checkout('u1', '41.1.2.3', 'PRO', 'monthly'), ConflictException);

@@ -35,15 +35,24 @@ function user(over: Partial<U> = {}): U {
   };
 }
 
-function setup(users: U[]) {
+function setup(users: U[], onClaim?: (users: U[]) => void) {
   const reminders: Array<{ userId: string; periodEnd: Date; stage: string }> = [];
   const mails: Array<{ to: string; stage: string; locale: string }> = [];
   const events: Array<{ type: string; receiverIds?: string[] }> = [];
   const prisma = {
     user: {
       findMany: async ({ where }: { where: { billingProvider: string; subscriptionStatus: { in: string[] } } }) =>
-        users.filter((u) => u.billingProvider === where.billingProvider && u.subscriptionStatus && where.subscriptionStatus.in.includes(u.subscriptionStatus) && u.currentPeriodEnd),
+        users
+          .filter((u) => u.billingProvider === where.billingProvider && u.subscriptionStatus && where.subscriptionStatus.in.includes(u.subscriptionStatus) && u.currentPeriodEnd)
+          .map((u) => ({ ...u })),
       update: async ({ where, data }: { where: { id: string }; data: Partial<U> }) => Object.assign(users.find((u) => u.id === where.id)!, data),
+      updateMany: async ({ where, data }: { where: { id: string; currentPeriodEnd: Date; subscriptionStatus: { in: string[] } }; data: Partial<U> }) => {
+        const hit = users.filter(
+          (u) => u.id === where.id && u.currentPeriodEnd?.getTime() === where.currentPeriodEnd.getTime() && !!u.subscriptionStatus && where.subscriptionStatus.in.includes(u.subscriptionStatus),
+        );
+        hit.forEach((u) => Object.assign(u, data));
+        return { count: hit.length };
+      },
     },
     subscriptionReminder: {
       create: async ({ data }: { data: { userId: string; periodEnd: Date; stage: string } }) => {
@@ -51,6 +60,7 @@ function setup(users: U[]) {
           throw new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' });
         }
         reminders.push(data);
+        onClaim?.(users);
         return data;
       },
     },
@@ -122,4 +132,20 @@ test('nothing due means nothing sent', async () => {
   const { svc, reminders } = setup([user({ currentPeriodEnd: new Date(NOW.getTime() + 20 * DAY) })]);
   assert.deepEqual(await svc.runCycle(NOW), { reminded: 0, graced: 0, expired: 0 });
   assert.equal(reminders.length, 0);
+});
+
+test('a renewal paid while the cycle runs is never undone', async () => {
+  // The webhook renews the user between the cycle's read and its write.
+  const renew = (users: U[]) => Object.assign(users[0], { subscriptionStatus: 'active', currentPeriodEnd: new Date(NOW.getTime() + 27 * DAY) });
+  const late = setup([user({ subscriptionStatus: 'past_due', currentPeriodEnd: new Date(NOW.getTime() - 3 * DAY) })], renew);
+  assert.deepEqual(await late.svc.runCycle(NOW), { reminded: 0, graced: 0, expired: 0 });
+  assert.equal(late.users[0].subscriptionStatus, 'active');
+  assert.equal(late.users[0].plan, 'PRO');
+  assert.equal(late.mails.length, 0);
+  assert.equal(late.events.length, 0);
+
+  const due = setup([user({ currentPeriodEnd: new Date(NOW.getTime() - 3600000) })], renew);
+  await due.svc.runCycle(NOW);
+  assert.equal(due.users[0].subscriptionStatus, 'active');
+  assert.equal(due.mails.length, 0);
 });

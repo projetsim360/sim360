@@ -47,7 +47,7 @@ export class RenewalService {
       if (!stage) continue;
       try {
         if (!(await this.claim(user.id, end, stage))) continue;
-        await this.apply(user, end, stage);
+        if (!(await this.apply(user, end, stage))) continue;
         if (stage === 'J0') result.graced++;
         else if (stage === 'J+3') result.expired++;
         else result.reminded++;
@@ -74,13 +74,20 @@ export class RenewalService {
     user: { id: string; email: string; firstName: string; language: string | null; notifEmail: boolean; tenantId: string; plan: string | null },
     end: Date,
     stage: ReminderStage,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const locale = user.language === 'en' ? 'en' : 'fr';
     const planLabel = PLAN_LABEL[locale][user.plan ?? ''] ?? user.plan ?? '';
     const date = end.toLocaleDateString(locale === 'en' ? 'en-CA' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-    if (stage === 'J0') await this.prisma.user.update({ where: { id: user.id }, data: { subscriptionStatus: 'past_due' } });
-    if (stage === 'J+3') await this.prisma.user.update({ where: { id: user.id }, data: { subscriptionStatus: 'expired', plan: null } });
+    if (stage === 'J0' || stage === 'J+3') {
+      // Conditional on the period read above: a payment confirmed meanwhile moved currentPeriodEnd
+      // (and set "active"), and must not be downgraded by this stale cycle.
+      const { count } = await this.prisma.user.updateMany({
+        where: { id: user.id, currentPeriodEnd: end, subscriptionStatus: { in: ['active', 'past_due'] } },
+        data: stage === 'J0' ? { subscriptionStatus: 'past_due' } : { subscriptionStatus: 'expired', plan: null },
+      });
+      if (count === 0) return false;
+    }
 
     if (user.notifEmail) {
       await this.mail.sendSubscriptionReminder({
@@ -100,5 +107,6 @@ export class RenewalService {
       { stage, planLabel: PLAN_LABEL.fr[user.plan ?? ''] ?? '', date: end.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) },
       { actorId: 'system', actorType: 'system', tenantId: user.tenantId, receiverIds: [user.id], channels: ['socket'] },
     );
+    return true;
   }
 }

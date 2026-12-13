@@ -14,7 +14,7 @@ import { AggregateType, EventPublisherService, EventType, PrismaService } from '
 import type { BillingPeriod, PaidPlan } from './billing-config';
 import { ACTIVE_STATUSES } from './billing.service';
 import { createFedapayClient, FEDAPAY_CLIENT, verifyFedapaySignature, type FedapayClient } from './fedapay.client';
-import { isEligible, readFedapayConfig, type FedapayConfig } from './fedapay-config';
+import { fedapayOffers, isEligible, readFedapayConfig, type FedapayConfig } from './fedapay-config';
 import { GeoService } from './geo.service';
 import { canBuy, nextPeriod } from './prepaid-rules';
 import { regionFor, type RegionResponse } from './region';
@@ -73,6 +73,19 @@ export class FedapayService {
     return regionFor(this.config, await this.geo.lookup(ip));
   }
 
+  /**
+   * Region for a signed-in user. An existing mobile money subscriber (active, in grace or
+   * expired) keeps the offers wherever they connect from, so travel, a VPN or an ipinfo
+   * outage never hides the renew button. Newcomers get the plain geo answer.
+   */
+  async regionForUser(userId: string, ip: string | null): Promise<RegionResponse> {
+    const region = await this.region(ip);
+    if (region.eligible || !this.config) return region;
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { billingProvider: true, subscriptionStatus: true } });
+    if (!user || !isSubscriber(user)) return region;
+    return { ...region, eligible: true, currency: 'XOF', offers: fedapayOffers(this.config) };
+  }
+
   /** Last 12 payments of the user, newest first. */
   async history(userId: string): Promise<PaymentHistoryItem[]> {
     return this.prisma.payment.findMany({
@@ -85,9 +98,6 @@ export class FedapayService {
 
   async checkout(userId: string, ip: string | null, plan: PaidPlan, period: BillingPeriod): Promise<{ url: string }> {
     const { config, client } = this.ready();
-    const geo = await this.geo.lookup(ip);
-    if (!isEligible(config, geo)) throw new ForbiddenException('Paiement mobile indisponible dans votre région.');
-
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -102,6 +112,11 @@ export class FedapayService {
       },
     });
     if (!user) throw new NotFoundException('Utilisateur introuvable.');
+    // Region rule for first purchases only: an existing subscriber may renew from anywhere.
+    const geo = await this.geo.lookup(ip);
+    if (!isSubscriber(user) && !isEligible(config, geo)) {
+      throw new ForbiddenException('Paiement mobile indisponible dans votre région.');
+    }
     if (user.billingProvider === 'stripe' && user.subscriptionStatus && ACTIVE_STATUSES.has(user.subscriptionStatus)) {
       throw new ConflictException('Un abonnement par carte est déjà actif.');
     }
@@ -228,4 +243,9 @@ export class FedapayService {
     if (!this.config || !this.client) throw new ServiceUnavailableException('Le paiement mobile n’est pas configuré.');
     return { config: this.config, client: this.client };
   }
+}
+
+/** Has (or had) a mobile money subscription: renewals are not gated by the visitor region. */
+function isSubscriber(user: { billingProvider: string | null; subscriptionStatus: string | null }): boolean {
+  return user.billingProvider === 'fedapay' && ['active', 'past_due', 'expired'].includes(user.subscriptionStatus ?? '');
 }
