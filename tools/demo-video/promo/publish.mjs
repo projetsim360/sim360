@@ -2,6 +2,7 @@
 // WebVTT subtitles built from the narration timeline, and the poster frame.
 // Usage: node tools/demo-video/promo/publish.mjs
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -35,6 +36,14 @@ const require = createRequire(join(ROOT, 'libs/core/package.json'));
 const sharp = require('sharp');
 await sharp(png).resize({ width: 1280 }).webp({ quality: 80 }).toFile(join(OUT, 'demo-poster.webp'));
 console.log('poster written');
+
+// Version the URLs: the media are cached for a year as immutable, so a new render needs new URLs.
+const hash = createHash('sha256');
+for (const name of ['demo-fr.mp4', 'demo-fr.webm', 'demo-fr.vtt', 'demo-en.mp4', 'demo-en.webm', 'demo-en.vtt', 'demo-poster.webp']) hash.update(readFileSync(join(OUT, name)));
+const version = hash.digest('hex').slice(0, 10);
+const versionFile = join(ROOT, 'apps/webapp/src/features/landing/content/demo-video.ts');
+writeFileSync(versionFile, readFileSync(versionFile, 'utf8').replace(/DEMO_VIDEO_VERSION = '[^']*'/, `DEMO_VIDEO_VERSION = '${version}'`));
+console.log(`version ${version}`);
 
 function statSize(file) {
   return Number(sh('stat', ['-f%z', file]));
