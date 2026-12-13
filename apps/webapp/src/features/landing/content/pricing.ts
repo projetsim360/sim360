@@ -74,3 +74,24 @@ export function formatCad(cents: number, locale: PublicLocale): string {
     maximumFractionDigits: 2,
   }).format(cents / 100);
 }
+
+/**
+ * Formats USD cents for the mobile money grid (West Africa): « 19 $ US » / "US$19", so the
+ * currency is never mistaken for Canadian dollars.
+ */
+export function formatUsd(cents: number, locale: PublicLocale): string {
+  const whole = cents % 100 === 0;
+  const opts = { style: 'currency', currency: 'USD', minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 } as const;
+  if (locale === 'en') return new Intl.NumberFormat('en-CA', opts).format(cents / 100);
+  return `${new Intl.NumberFormat('fr-FR', { ...opts, style: 'decimal' }).format(cents / 100)} $ US`;
+}
+
+/** Formats a whole XOF amount (CFA franc): « 11 500 F CFA » / "F CFA 11,500". */
+export function formatXof(amount: number, locale: PublicLocale | 'fr' | 'en'): string {
+  return new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'fr-FR', { style: 'currency', currency: 'XOF' }).format(amount);
+}
+
+/** Navigation links without the pricing anchor when prices are not offered to the visitor. */
+export function withoutPricingLink<T extends { href?: string; anchor?: string }>(links: readonly T[], showPricing: boolean): T[] {
+  return showPricing ? [...links] : links.filter((l) => l.href !== '#tarifs' && l.anchor !== '#tarifs');
+}

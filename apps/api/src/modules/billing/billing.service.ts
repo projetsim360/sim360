@@ -36,6 +36,8 @@ export interface BillingStatus {
   subscriptionStatus: string | null;
   currentPeriodEnd: Date | null;
   canManage: boolean;
+  /** Who sold the current subscription: 'stripe', 'fedapay' or null. */
+  provider: string | null;
 }
 
 type WebhookResult = { received: true; duplicate?: boolean; ignored?: string };
@@ -80,7 +82,7 @@ export class BillingService {
   async status(userId: string): Promise<BillingStatus> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { plan: true, subscriptionStatus: true, currentPeriodEnd: true, stripeCustomerId: true },
+      select: { plan: true, subscriptionStatus: true, currentPeriodEnd: true, stripeCustomerId: true, billingProvider: true },
     });
     if (!user) throw new NotFoundException('Utilisateur introuvable');
     return {
@@ -90,6 +92,7 @@ export class BillingService {
       subscriptionStatus: user.subscriptionStatus,
       currentPeriodEnd: user.currentPeriodEnd,
       canManage: this.enabled && !!user.stripeCustomerId,
+      provider: user.billingProvider ?? null,
     };
   }
 
@@ -99,11 +102,14 @@ export class BillingService {
     if (!config.prices[plan][period]) throw new BadRequestException(`Aucun prix configuré pour ${plan} ${period}.`);
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true, language: true, stripeCustomerId: true, stripeSubscriptionId: true, subscriptionStatus: true },
+      select: { id: true, email: true, language: true, stripeCustomerId: true, stripeSubscriptionId: true, subscriptionStatus: true, billingProvider: true },
     });
     if (!user) throw new NotFoundException('Utilisateur introuvable');
     if (user.stripeSubscriptionId && user.subscriptionStatus && ACTIVE_STATUSES.has(user.subscriptionStatus)) {
       throw new ConflictException('Un abonnement est déjà actif. Modifiez-le depuis le portail client.');
+    }
+    if (user.billingProvider === 'fedapay' && (user.subscriptionStatus === 'active' || user.subscriptionStatus === 'past_due')) {
+      throw new ConflictException('Un abonnement par paiement mobile est déjà actif.');
     }
     const session = await this.stripe().checkout.sessions.create(
       buildCheckoutParams(config, {
@@ -176,7 +182,7 @@ export class BillingService {
         if (session.mode !== 'subscription') return null;
         const userId = session.client_reference_id ?? session.metadata?.userId;
         if (!userId || !(await this.userExists(userId))) return null;
-        const ids = { stripeCustomerId: idOf(session.customer), stripeSubscriptionId: idOf(session.subscription) };
+        const ids = { stripeCustomerId: idOf(session.customer), stripeSubscriptionId: idOf(session.subscription), billingProvider: 'stripe' };
         // Delayed methods (e.g. pre-authorized debit) complete as "unpaid": keep the ids, and let the
         // customer.subscription.* events grant the plan once Stripe confirms the payment.
         const paid = session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
@@ -199,6 +205,7 @@ export class BillingService {
           data: {
             stripeCustomerId: idOf(sub.customer),
             stripeSubscriptionId: deleted ? null : sub.id,
+            billingProvider: 'stripe',
             subscriptionStatus: status,
             currentPeriodEnd: item?.current_period_end ? new Date(item.current_period_end * 1000) : null,
             ...(plan !== undefined ? { plan } : {}),

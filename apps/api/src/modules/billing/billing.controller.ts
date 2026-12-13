@@ -1,23 +1,42 @@
 import { Body, Controller, Get, Headers, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { Auditable, CurrentUser, JwtAuthGuard, Public } from '@sim360/core';
 import { BillingService } from './billing.service';
-import { CreateCheckoutDto } from './dto';
+import { clientIp } from './client-ip';
+import { FedapayService } from './fedapay.service';
+import { CreateCheckoutDto, CreateFedapayCheckoutDto } from './dto';
 
 @ApiTags('Billing')
 @ApiBearerAuth()
 @Controller('billing')
 export class BillingController {
-  constructor(private readonly billing: BillingService) {}
+  constructor(
+    private readonly billing: BillingService,
+    private readonly fedapay: FedapayService,
+  ) {}
+
+  /** Public: whether mobile money payment (and so the price grid) is offered to the caller. */
+  @Get('region')
+  @Public()
+  @Throttle({ short: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Mobile money eligibility and offers for the caller region (ipinfo)' })
+  region(@Req() req: Request) {
+    return this.fedapay.region(clientIp(req));
+  }
 
   @Get('status')
   @UseGuards(JwtAuthGuard)
-  @ApiOperation({ summary: 'Whether billing is on, the offers, and the current user subscription' })
-  status(@CurrentUser() user: { id: string }) {
-    return this.billing.status(user.id);
+  @ApiOperation({ summary: 'Billing state of the current user: subscription, payment history and mobile money offers' })
+  async status(@CurrentUser() user: { id: string }, @Req() req: Request) {
+    const [base, payments, fedapay] = await Promise.all([
+      this.billing.status(user.id),
+      this.fedapay.history(user.id),
+      this.fedapay.regionForUser(user.id, clientIp(req)),
+    ]);
+    return { ...base, payments, fedapay };
   }
 
   @Post('checkout')
@@ -44,5 +63,23 @@ export class BillingController {
   @ApiExcludeEndpoint()
   webhook(@Req() req: RawBodyRequest<Request>, @Headers('stripe-signature') signature?: string) {
     return this.billing.handleWebhook(req.rawBody, signature);
+  }
+
+  @Post('fedapay/checkout')
+  @UseGuards(JwtAuthGuard)
+  @Auditable('BILLING_FEDAPAY_CHECKOUT', 'User')
+  @ApiOperation({ summary: 'Start a mobile money payment (FedaPay, XOF) for a prepaid personal plan' })
+  fedapayCheckout(@CurrentUser() user: { id: string }, @Body() dto: CreateFedapayCheckoutDto, @Req() req: Request) {
+    return this.fedapay.checkout(user.id, clientIp(req), dto.plan, dto.period);
+  }
+
+  /** FedaPay calls this endpoint; the signature is checked against the raw body. */
+  @Post('fedapay/webhook')
+  @Public()
+  @SkipThrottle()
+  @HttpCode(200)
+  @ApiExcludeEndpoint()
+  fedapayWebhook(@Req() req: RawBodyRequest<Request>, @Headers('x-fedapay-signature') signature?: string) {
+    return this.fedapay.handleWebhook(req.rawBody, signature);
   }
 }

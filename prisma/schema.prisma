@@ -115,6 +115,10 @@ model User {
   stripeSubscriptionId String?    @unique
   subscriptionStatus   String?
   currentPeriodEnd     DateTime?
+  /// 'stripe' | 'fedapay': who sold the current subscription (null when none)
+  billingProvider      String?
+  payments             Payment[]
+  subscriptionReminders SubscriptionReminder[]
 
   // Settings - Notifications
   notifEmail           Boolean @default(true)
@@ -1395,4 +1399,49 @@ model BillingEvent {
 
   @@index([userId])
   @@map("billing_events")
+}
+
+
+/**
+ * Payments of prepaid subscriptions (FedaPay mobile money), one row per transaction.
+ */
+model Payment {
+  id          String     @id @default(cuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider    String
+  /// FedaPay transaction id
+  providerRef String     @unique
+  plan        TenantPlan
+  /// monthly | annual
+  period      String
+  amount      Int
+  currency    String
+  /// pending | approved | declined | canceled
+  status      String
+  periodStart DateTime?
+  periodEnd   DateTime?
+  country     String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@map("payments")
+}
+
+/**
+ * Renewal reminders already sent, one per user, period end and stage (J-7, J-1, J0, J+3).
+ */
+model SubscriptionReminder {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  periodEnd DateTime
+  stage     String
+  sentAt    DateTime @default(now())
+
+  @@unique([userId, periodEnd, stage])
+  @@index([userId])
+  @@map("subscription_reminders")
 }

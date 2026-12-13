@@ -8,9 +8,23 @@ mkdirSync(out, { recursive: true });
 
 const FAKE_USER = { id: 'u1', email: 'marie@example.com', firstName: 'Marie', lastName: 'Tremblay', role: 'LEARNER', avatar: null };
 const EXPECT = {
-  fr: { lang: 'fr', signIn: 'Connexion', dashboard: 'Tableau de bord', price: '19 $', switch: 'English', switchHref: '/en', signInHref: '/auth/sign-in', dashboardHref: '/dashboard' },
-  en: { lang: 'en', signIn: 'Sign in', dashboard: 'Dashboard', price: '$19', switch: 'Français', switchHref: '/', signInHref: '/auth/sign-in?lang=en', dashboardHref: '/dashboard?lang=en' },
+  fr: { lang: 'fr', signIn: 'Connexion', dashboard: 'Tableau de bord', price: '19 $ US', xof: '11 500', switch: 'English', switchHref: '/en', signInHref: '/auth/sign-in', dashboardHref: '/dashboard' },
+  en: { lang: 'en', signIn: 'Sign in', dashboard: 'Dashboard', price: 'US$19', xof: '11,500', switch: 'Français', switchHref: '/', signInHref: '/auth/sign-in?lang=en', dashboardHref: '/dashboard?lang=en' },
 };
+
+// Mobile money offers as the API returns them to an eligible visitor (West Africa, no VPN).
+const REGION_ELIGIBLE = {
+  eligible: true,
+  country: 'BJ',
+  currency: 'XOF',
+  offers: [
+    { plan: 'STARTER', period: 'monthly', usdCents: 1900, xof: 11500 },
+    { plan: 'STARTER', period: 'annual', usdCents: 19000, xof: 115000 },
+    { plan: 'PRO', period: 'monthly', usdCents: 4900, xof: 29000 },
+    { plan: 'PRO', period: 'annual', usdCents: 49000, xof: 290000 },
+  ],
+};
+const REGION_ELSEWHERE = { eligible: false, country: 'CA', currency: null, offers: [] };
 
 const results = [];
 const browser = await chromium.launch();
@@ -24,6 +38,9 @@ for (const locale of ['fr', 'en']) {
       // Playwright checks routes last-registered first: the broad 401 stub goes first, the user stub wins.
       await context.route('**/api/v1/**', (route) => route.fulfill({ status: 401, json: { message: 'stub' } }));
       await context.route('**/users/me', (route) => route.fulfill({ json: FAKE_USER }));
+      // Prices are shown only where mobile money is offered: desktop runs as an eligible visitor, mobile as one elsewhere.
+      const eligible = tag === 'desktop';
+      await context.route('**/billing/region', (route) => route.fulfill({ json: eligible ? REGION_ELIGIBLE : REGION_ELSEWHERE }));
       await context.route('**/socket.io/**', (route) => route.abort());
       if (logged) await context.addInitScript(() => localStorage.setItem('sim360_access_token', 'fake.' + btoa(JSON.stringify({ exp: 4102444800 })) + '.sig'));
 
@@ -44,7 +61,10 @@ for (const locale of ['fr', 'en']) {
         authCta: logged
           ? (await nav.locator(`a[href="${exp.dashboardHref}"]`, { hasText: exp.dashboard }).count()) >= 1 && (await nav.locator(`a[href="${exp.signInHref}"]`).count()) === 0
           : (await nav.locator(`a[href="${exp.signInHref}"]`, { hasText: exp.signIn }).count()) >= 1 && (await nav.locator(`a[href="${exp.dashboardHref}"]`).count()) === 0,
-        price: (await page.locator('#tarifs').innerText()).replace(/\s/g, ' ').includes(exp.price),
+        price: eligible
+          ? await page.locator('#tarifs').innerText().then((t) => t.replace(/\s/g, ' ')).then((t) => t.includes(exp.price) && t.includes(exp.xof))
+          : (await page.locator('#tarifs').count()) === 0 && (await page.locator('a[href$="#tarifs"]').count()) === 0,
+        pricingLinks: eligible ? (await page.locator('header a[href$="#tarifs"]').count()) >= 1 : true,
         noFakeProof: !/BOUYGUES|KPMG|12 ?000|650\+/.test(await page.locator('body').innerText()),
         noDeadLinks: (await page.locator('footer a[href="#"]').count()) === 0,
         noIa: !/(^|[^A-Za-zÀ-ÿ])IA([^A-Za-zÀ-ÿ]|$)/.test(await page.locator('body').innerText()),
@@ -83,7 +103,7 @@ for (const locale of ['fr', 'en']) {
         await page.screenshot({ path: `${out}/${locale}-${logged ? 'logged' : 'guest'}-${tag}-footer.png` });
       }
       const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
-      results.push({ case: `${locale} ${logged ? 'logged' : 'guest'} ${tag}${reducedMotion === 'reduce' ? ' reduced-motion' : ''}`, failed, errors: errors.slice(0, 2) });
+      results.push({ case: `${locale} ${logged ? 'logged' : 'guest'} ${tag}${eligible ? ' eligible' : ' no-prices'}${reducedMotion === 'reduce' ? ' reduced-motion' : ''}`, failed, errors: errors.slice(0, 2) });
       await context.close();
     }
   }

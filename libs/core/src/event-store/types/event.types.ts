@@ -119,6 +119,11 @@ export enum EventType {
   MENTORING_SESSION_COMPLETED = 'mentoring.session_completed',
   MENTORING_MESSAGE_SENT = 'mentoring.message_sent',
 
+  // Billing (prepaid mobile money subscriptions)
+  BILLING_PAYMENT_APPROVED = 'billing.payment_approved',
+  BILLING_RENEWAL_DUE = 'billing.renewal_due',
+  BILLING_SUBSCRIPTION_EXPIRED = 'billing.subscription_expired',
+
   // AI
   AI_MEETING_RESPONSE = 'ai.meeting_response',
   AI_DECISION_EVALUATED = 'ai.decision_evaluated',
@@ -186,6 +191,30 @@ export interface EventNotificationConfig {
 }
 
 export const EVENT_NOTIFICATION_CONFIG: Partial<Record<EventType, EventNotificationConfig>> = {
+  [EventType.BILLING_PAYMENT_APPROVED]: {
+    notificationType: 'billing',
+    category: 'billing',
+    titleTemplate: 'Paiement reçu',
+    bodyTemplate: 'Votre abonnement {{data.planLabel}} est actif jusqu’au {{data.date}}.',
+    defaultChannels: ['socket'],
+    defaultPriority: 2,
+  },
+  [EventType.BILLING_RENEWAL_DUE]: {
+    notificationType: 'billing',
+    category: 'billing',
+    titleTemplate: 'Votre abonnement arrive à échéance',
+    bodyTemplate: 'Votre plan {{data.planLabel}} se termine le {{data.date}}. Renouvelez-le depuis vos paramètres.',
+    defaultChannels: ['socket'],
+    defaultPriority: 2,
+  },
+  [EventType.BILLING_SUBSCRIPTION_EXPIRED]: {
+    notificationType: 'billing',
+    category: 'billing',
+    titleTemplate: 'Votre abonnement a expiré',
+    bodyTemplate: 'Votre compte est revenu au plan gratuit. Vous pouvez vous réabonner depuis vos paramètres.',
+    defaultChannels: ['socket'],
+    defaultPriority: 2,
+  },
   [EventType.USER_REGISTERED]: {
     notificationType: 'member',
     category: 'system',

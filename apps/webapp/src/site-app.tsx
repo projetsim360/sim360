@@ -2,6 +2,7 @@ import { HelmetProvider } from 'react-helmet-async';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { landingRoutes } from '@/features/landing/config/landing.routes';
 import { PublicSessionProvider } from '@/features/landing/providers/public-session';
+import { BillingRegionProvider } from '@/features/landing/providers/billing-region';
 
 const { BASE_URL } = import.meta.env;
 
@@ -21,7 +22,10 @@ export function SiteApp() {
     <HelmetProvider>
       <BrowserRouter basename={BASE_URL}>
         <PublicSessionProvider>
-          <SiteRoutes />
+          {/* Not in the prerender tree: the static HTML never shows prices (default: not eligible). */}
+          <BillingRegionProvider>
+            <SiteRoutes />
+          </BillingRegionProvider>
         </PublicSessionProvider>
       </BrowserRouter>
     </HelmetProvider>

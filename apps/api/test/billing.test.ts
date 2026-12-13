@@ -94,6 +94,7 @@ interface FakeUser {
   stripeSubscriptionId?: string | null;
   subscriptionStatus?: string | null;
   currentPeriodEnd?: Date | null;
+  billingProvider?: string | null;
 }
 
 function fakePrisma(users: FakeUser[]) {
@@ -146,6 +147,7 @@ test('service is inert without keys', async () => {
   const { svc } = service([{ id: 'u1', email: 'a@b.ca' }], {});
   assert.equal(svc.enabled, false);
   assert.equal((await svc.status('u1')).enabled, false);
+  assert.equal((await svc.status('u1')).provider, null);
   await assert.rejects(svc.createCheckout('u1', 'PRO', 'monthly'), ServiceUnavailableException);
   await assert.rejects(svc.handleWebhook(Buffer.from('{}'), 'sig'), ServiceUnavailableException);
 });
@@ -158,6 +160,15 @@ test('checkout uses the user language and refuses a second active subscription',
   assert.deepEqual(await svc.createCheckout('u1', 'PRO', 'monthly'), { url: 'https://checkout.stripe.test/s1' });
   assert.equal(created[0].locale, 'en');
   await assert.rejects(svc.createCheckout('u2', 'PRO', 'monthly'), ConflictException);
+});
+
+test('card checkout refused while a mobile money subscription is live', async () => {
+  const { svc } = service([
+    { id: 'u1', email: 'a@b.bj', billingProvider: 'fedapay', subscriptionStatus: 'past_due', plan: 'PRO' },
+    { id: 'u2', email: 'c@d.bj', billingProvider: 'fedapay', subscriptionStatus: 'expired' },
+  ]);
+  await assert.rejects(svc.createCheckout('u1', 'PRO', 'monthly'), ConflictException);
+  assert.deepEqual(await svc.createCheckout('u2', 'PRO', 'monthly'), { url: 'https://checkout.stripe.test/s1' });
 });
 
 test('webhook rejects a bad or tampered signature', async () => {
@@ -180,6 +191,7 @@ test('checkout completed stores ids and plan; replay is a no-op', async () => {
   assert.equal(users[0].plan, 'PRO');
   assert.equal(users[0].stripeCustomerId, 'cus_1');
   assert.equal(users[0].stripeSubscriptionId, 'sub_1');
+  assert.equal(users[0].billingProvider, 'stripe');
   users[0].plan = 'STARTER';
   assert.deepEqual(await svc.handleWebhook(body, header), { received: true, duplicate: true });
   assert.equal(users[0].plan, 'STARTER');
