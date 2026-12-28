@@ -99,3 +99,23 @@ test('no IP or no token means no lookup', async () => {
   assert.equal(await noToken.lookup('41.1.2.3'), null);
   assert.equal(calls(), 0);
 });
+
+test('preview link: the exact key opens the offers anywhere, anything else does not', () => {
+  const KEY = 'k3y-0f-at-least-16-chars';
+  const config = readFedapayConfig((k) => ({ ...ENV, FEDAPAY_PREVIEW_KEY: KEY })[k], 'https://app.example.com')!;
+  const canada = { country: 'CA', anonymous: false };
+  const open = regionFor(config, canada, KEY);
+  assert.equal(open.eligible, true);
+  assert.equal(open.currency, 'XOF');
+  assert.equal(open.offers.length > 0, true);
+  assert.equal(regionFor(config, null, KEY).eligible, true);
+  for (const wrong of [undefined, '', 'nope', KEY.slice(0, -1), KEY + 'x']) assert.equal(regionFor(config, canada, wrong).eligible, false);
+});
+
+test('preview link is off without a key, or with a key too short to be secret', () => {
+  for (const key of [undefined, 'short']) {
+    const config = readFedapayConfig((k) => ({ ...ENV, ...(key ? { FEDAPAY_PREVIEW_KEY: key } : {}) })[k], 'https://app.example.com')!;
+    assert.equal(config.previewKey, null);
+    assert.equal(regionFor(config, { country: 'CA', anonymous: false }, key).eligible, false);
+  }
+});

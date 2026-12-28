@@ -1,4 +1,8 @@
 import { getAccessToken, getRefreshToken, setTokens, clearTokens } from './auth';
+import { captureFromLocation, storedPreviewHeaders } from './billing-preview';
+
+// Tester preview link (?apercu=<key>): read once per page load, before any API call.
+captureFromLocation();
 
 /** Error code the API uses when a plan quota refuses an action. */
 export const PLAN_QUOTA_ERROR = 'PLAN_QUOTA_EXCEEDED';
@@ -49,6 +53,7 @@ async function request<T>(
   const token = getAccessToken();
 
   const headers: Record<string, string> = {
+    ...storedPreviewHeaders(),
     ...(options.headers as Record<string, string>),
   };
 
