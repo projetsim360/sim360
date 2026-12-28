@@ -9,6 +9,9 @@ import { clientIp } from './client-ip';
 import { FedapayService } from './fedapay.service';
 import { CreateCheckoutDto, CreateFedapayCheckoutDto } from './dto';
 
+/** Sent by the webapp when the visitor opened the tester preview link (?apercu=<key>). */
+const PREVIEW_HEADER = 'x-billing-preview';
+
 @ApiTags('Billing')
 @ApiBearerAuth()
 @Controller('billing')
@@ -23,18 +26,18 @@ export class BillingController {
   @Public()
   @Throttle({ short: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Mobile money eligibility and offers for the caller region (ipinfo)' })
-  region(@Req() req: Request) {
-    return this.fedapay.region(clientIp(req));
+  region(@Req() req: Request, @Headers(PREVIEW_HEADER) preview?: string) {
+    return this.fedapay.region(clientIp(req), preview);
   }
 
   @Get('status')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Billing state of the current user: subscription, payment history and mobile money offers' })
-  async status(@CurrentUser() user: { id: string }, @Req() req: Request) {
+  async status(@CurrentUser() user: { id: string }, @Req() req: Request, @Headers(PREVIEW_HEADER) preview?: string) {
     const [base, payments, fedapay] = await Promise.all([
       this.billing.status(user.id),
       this.fedapay.history(user.id),
-      this.fedapay.regionForUser(user.id, clientIp(req)),
+      this.fedapay.regionForUser(user.id, clientIp(req), preview),
     ]);
     return { ...base, payments, fedapay };
   }
@@ -69,8 +72,13 @@ export class BillingController {
   @UseGuards(JwtAuthGuard)
   @Auditable('BILLING_FEDAPAY_CHECKOUT', 'User')
   @ApiOperation({ summary: 'Start a mobile money payment (FedaPay, XOF) for a prepaid personal plan' })
-  fedapayCheckout(@CurrentUser() user: { id: string }, @Body() dto: CreateFedapayCheckoutDto, @Req() req: Request) {
-    return this.fedapay.checkout(user.id, clientIp(req), dto.plan, dto.period);
+  fedapayCheckout(
+    @CurrentUser() user: { id: string },
+    @Body() dto: CreateFedapayCheckoutDto,
+    @Req() req: Request,
+    @Headers(PREVIEW_HEADER) preview?: string,
+  ) {
+    return this.fedapay.checkout(user.id, clientIp(req), dto.plan, dto.period, preview);
   }
 
   /** FedaPay calls this endpoint; the signature is checked against the raw body. */

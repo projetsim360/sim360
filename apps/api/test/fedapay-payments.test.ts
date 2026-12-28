@@ -11,6 +11,7 @@ const ENV: Record<string, string> = {
   FEDAPAY_WEBHOOK_SECRET: 'wh_sandbox_secret',
   FEDAPAY_PRICE_STARTER_MONTHLY: '11500',
   FEDAPAY_PRICE_PRO_MONTHLY: '29000',
+  FEDAPAY_PREVIEW_KEY: 'k3y-0f-at-least-16-chars',
   'app.appUrl': 'https://app.example.com',
 };
 const configService = { get: (k: string) => ENV[k] };
@@ -142,6 +143,14 @@ test('an existing subscriber renews and sees offers from anywhere (travel, VPN, 
       assert.equal(region.offers.length > 0, true);
     }
   }
+});
+
+test('a tester with the preview link pays from Canada; a wrong key is refused', async () => {
+  const { svc, created } = setup({ geo: { country: 'CA', anonymous: false } });
+  await assert.rejects(svc.checkout('u1', '1.2.3.4', 'PRO', 'monthly', 'wrong-key'), ForbiddenException);
+  assert.equal((await svc.checkout('u1', '1.2.3.4', 'PRO', 'monthly', 'k3y-0f-at-least-16-chars')).url, 'https://process.fedapay.com/tok_555');
+  assert.equal(created.length, 1);
+  assert.equal((await svc.regionForUser('u1', '1.2.3.4', 'k3y-0f-at-least-16-chars')).eligible, true);
 });
 
 test('a newcomer outside the region still sees no offers', async () => {

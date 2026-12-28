@@ -17,6 +17,17 @@ Ailleurs (Québec compris), aucun prix n'est affiché. Le HTML pré-généré ne
 
 Le premier paiement est refusé côté serveur (403) si le visiteur n'est pas éligible à ce moment, quel que soit l'affichage. Un abonné existant (actif, en délai de grâce ou expiré) peut en revanche renouveler depuis n'importe où : un voyage, un VPN ou une panne d'ipinfo ne lui retirent jamais le bouton « Renouveler ».
 
+## Lien de test (aperçu)
+
+Pour tester depuis un pays non éligible (le Canada, par exemple) sans montrer les prix aux autres visiteurs :
+
+1. Générer une clé d'au moins 16 caractères (`openssl rand -hex 16`) et la mettre dans `FEDAPAY_PREVIEW_KEY` sur le service API, puis redéployer.
+2. Partager le lien `https://simex-pro.com/?apercu=<clé>` avec les testeurs.
+
+Le navigateur garde la clé (elle disparaît de la barre d'adresse) : le testeur voit la grille de prix, peut créer son compte et payer depuis les paramètres. Le serveur ne lève la règle de région que si la clé est exacte. Pour couper l'accès, changer ou vider la variable. `?apercu=` (vide) efface la clé d'un navigateur.
+
+En mode `live`, les paiements faits avec ce lien sont réels.
+
 ## ipinfo
 
 - Créer un compte sur ipinfo.io et copier le jeton dans `IPINFO_TOKEN`.

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { BILLING_PERIODS, PAID_PLANS, type BillingPeriod, type PaidPlan } from './billing-config';
 
 /**
@@ -16,6 +17,8 @@ export const ANNUAL_MONTHS_CHARGED = 10;
 export interface FedapayConfig {
   secretKey: string;
   webhookSecret: string | null;
+  /** Secret of the tester preview link (?apercu=<key>): lifts the region rule. Null when off. */
+  previewKey: string | null;
   env: 'sandbox' | 'live';
   apiBase: string;
   countries: string[];
@@ -45,6 +48,7 @@ export function readFedapayConfig(env: EnvReader, appUrl: string): FedapayConfig
     const n = Number.parseInt(env(key)?.trim() ?? '', 10);
     return Number.isFinite(n) && n > 0 ? n : null;
   };
+  const previewKey = env('FEDAPAY_PREVIEW_KEY')?.trim();
   const mode = env('FEDAPAY_ENV')?.trim().toLowerCase() === 'live' ? 'live' : 'sandbox';
   const countries = (env('FEDAPAY_COUNTRIES') ?? '')
     .split(',')
@@ -53,6 +57,7 @@ export function readFedapayConfig(env: EnvReader, appUrl: string): FedapayConfig
   return {
     secretKey,
     webhookSecret: env('FEDAPAY_WEBHOOK_SECRET')?.trim() || null,
+    previewKey: previewKey && previewKey.length >= PREVIEW_KEY_MIN_LENGTH ? previewKey : null,
     env: mode,
     apiBase: mode === 'live' ? 'https://api.fedapay.com/v1' : 'https://sandbox-api.fedapay.com/v1',
     countries: countries.length > 0 ? countries : DEFAULT_FEDAPAY_COUNTRIES,
@@ -80,4 +85,15 @@ export function fedapayOffers(config: FedapayConfig): FedapayOffer[] {
 export function isEligible(config: FedapayConfig | null, geo: GeoInfo | null): boolean {
   if (!config || !geo?.country || geo.anonymous) return false;
   return config.countries.includes(geo.country.toUpperCase());
+}
+
+/** Shorter keys are refused: the preview key is the only thing standing in for the region rule. */
+export const PREVIEW_KEY_MIN_LENGTH = 16;
+
+/** True when the caller sent the exact preview key (constant-time comparison). */
+export function previewGranted(config: FedapayConfig | null, key: string | null | undefined): boolean {
+  if (!config?.previewKey || !key) return false;
+  const a = Buffer.from(key);
+  const b = Buffer.from(config.previewKey);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
